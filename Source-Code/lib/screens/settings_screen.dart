@@ -1,365 +1,405 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_scope.dart';
+import '../core/constants.dart';
 import '../models/app_settings.dart';
-import '../state/app_controller.dart';
-import '../widgets/alert_card.dart';
-import '../widgets/disclaimer_banner.dart';
+import '../widgets/section_header.dart';
 
-/// Settings tab: vibration, visual alerts, theme, detection sensitivity and
-/// emergency contact details. Everything is stored locally.
+/// Detection, alert, contact, appearance and about settings.
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.controller});
-
-  final AppController controller;
+  const SettingsScreen({super.key});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  late final TextEditingController _nameController;
-  late final TextEditingController _phoneController;
-  late final TextEditingController _messageController;
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _phoneController = TextEditingController();
+  bool _contactInitialized = false;
+  String? _contactError;
+  bool? _ignoringBatteryOptimizations;
 
   @override
-  void initState() {
-    super.initState();
-    final settings = widget.controller.settings;
-    _nameController = TextEditingController(text: settings.contactName);
-    _phoneController = TextEditingController(text: settings.contactPhone);
-    _messageController = TextEditingController(text: settings.sosMessage);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_contactInitialized) return;
+    final settings = AppScope.of(context).settings;
+    _nameController.text = settings.emergencyContactName;
+    _phoneController.text = settings.emergencyContactPhone;
+    _contactInitialized = true;
+    unawaited(_loadBatteryState());
+  }
+
+  Future<void> _loadBatteryState() async {
+    final app = AppScope.of(context);
+    final ignoring = await app.canIgnoreBatteryOptimizations();
+    if (!mounted) return;
+    setState(() => _ignoringBatteryOptimizations = ignoring);
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _phoneController.dispose();
-    _messageController.dispose();
     super.dispose();
-  }
-
-  void _update(AppSettings Function(AppSettings current) change) {
-    widget.controller.updateSettings(change(widget.controller.settings));
   }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final s = widget.controller.settings;
+    final app = AppScope.of(context);
+    final settings = app.settings;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-        children: [
-          SectionCard(
-            title: 'Vibration & visual alerts',
-            icon: Icons.vibration_rounded,
-            children: [
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Vibration alerts',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  'Vibrate when a supported sound is detected or simulated',
-                ),
-                value: s.vibrationEnabled,
-                onChanged: (value) =>
-                    _update((current) => current.copyWith(vibrationEnabled: value)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Strong vibration',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  s.vibrationEnabled
-                      ? 'Longer, stronger repeating pattern'
-                      : 'Turn on vibration alerts first',
-                ),
-                value: s.strongVibration,
-                onChanged: s.vibrationEnabled
-                    ? (value) => _update(
-                          (current) => current.copyWith(strongVibration: value),
-                        )
-                    : null,
-              ),
-              const Divider(height: 20),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Full-screen visual alerts',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  'Show a high-contrast alert screen with sound name and time',
-                ),
-                value: s.visualAlertsEnabled,
-                onChanged: (value) => _update(
-                  (current) => current.copyWith(visualAlertsEnabled: value),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _LabeledControl(
-                label: 'Visual pulse speed',
-                description:
-                    'Gentle fade only — never rapid flashing. Even the fastest '
-                    'option completes a full cycle in 1.5 seconds.',
-                child: SegmentedButton<AlertPulseSpeed>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    minimumSize: WidgetStatePropertyAll(Size(0, 52)),
-                  ),
-                  segments: [
-                    for (final speed in AlertPulseSpeed.values)
-                      ButtonSegment<AlertPulseSpeed>(
-                        value: speed,
-                        label: Text(speed.label),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          children: <Widget>[
+            const SectionHeader('Detection'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    _ValueRow(
+                      label: 'Sensitivity',
+                      value:
+                          '${settings.sensitivityLabel} · threshold ${settings.detectionThreshold.toStringAsFixed(2)}',
+                    ),
+                    Slider(
+                      value: settings.sensitivity,
+                      min: 0,
+                      max: 1,
+                      divisions: 20,
+                      label: '${(settings.sensitivity * 100).round()}%',
+                      semanticFormatterCallback: (value) =>
+                          '${(value * 100).round()} percent',
+                      onChanged: (value) => app.updateSettings(
+                        app.settings.copyWith(sensitivity: value),
                       ),
+                    ),
+                    Text(
+                      'Higher sensitivity detects quieter sounds but can also '
+                      'raise false alerts. Lower it if you get alerts from '
+                      'everyday noise.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const Divider(height: 28),
+                    _ValueRow(
+                      label: 'Alert cooldown',
+                      value: '${settings.cooldownSeconds} s',
+                    ),
+                    Slider(
+                      value: settings.cooldownSeconds.toDouble(),
+                      min: AppSettings.minCooldownSeconds.toDouble(),
+                      max: AppSettings.maxCooldownSeconds.toDouble(),
+                      divisions:
+                          (AppSettings.maxCooldownSeconds -
+                              AppSettings.minCooldownSeconds) ~/
+                          5,
+                      label: '${settings.cooldownSeconds} s',
+                      semanticFormatterCallback: (value) =>
+                          '${value.round()} seconds',
+                      onChanged: (value) => app.updateSettings(
+                        app.settings.copyWith(
+                          cooldownSeconds: value.round(),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'After an alert for a sound, that same sound is ignored '
+                      'for this long so one alarm does not alert repeatedly.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                   ],
-                  selected: {s.pulseSpeed},
-                  onSelectionChanged: (selection) => _update(
-                    (current) => current.copyWith(pulseSpeed: selection.first),
-                  ),
                 ),
               ),
-              const Divider(height: 20),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'High contrast colors',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  'Stronger contrast for text, borders and controls',
-                ),
-                value: s.highContrast,
-                onChanged: (value) => _update(
-                  (current) => current.copyWith(highContrast: value),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SectionCard(
-            title: 'Sound detection',
-            icon: Icons.tune_rounded,
-            children: [
-              _LabeledControl(
-                label: 'Detection sensitivity',
-                description:
-                    'Low needs louder, longer sounds. High catches quieter '
-                    'sounds but may produce more false alerts. Detection uses '
-                    'the offline on-device model.',
-                child: SegmentedButton<DetectionSensitivity>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    minimumSize: WidgetStatePropertyAll(Size(0, 52)),
+            ),
+            const SectionHeader('Alerts'),
+            Card(
+              child: Column(
+                children: <Widget>[
+                  SwitchListTile(
+                    secondary: const Icon(Icons.vibration_rounded),
+                    title: const Text('Vibration alerts'),
+                    subtitle: const Text(
+                      'Strong vibration with a different pattern per sound',
+                    ),
+                    value: settings.vibrationEnabled,
+                    onChanged: (value) => app.updateSettings(
+                      app.settings.copyWith(vibrationEnabled: value),
+                    ),
                   ),
-                  segments: [
-                    for (final level in DetectionSensitivity.values)
-                      ButtonSegment<DetectionSensitivity>(
-                        value: level,
-                        label: Text(level.label),
+                  const Divider(),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.visibility_outlined),
+                    title: const Text('Visual alerts'),
+                    subtitle: const Text(
+                      'Show a large, high-contrast alert banner',
+                    ),
+                    value: settings.visualAlertsEnabled,
+                    onChanged: (value) => app.updateSettings(
+                      app.settings.copyWith(visualAlertsEnabled: value),
+                    ),
+                  ),
+                  const Divider(),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.notifications_active_outlined),
+                    title: const Text('Background monitoring'),
+                    subtitle: const Text(
+                      'Keep listening while minimised or locked, using an '
+                      'Android foreground service',
+                    ),
+                    value: settings.backgroundMonitoringEnabled,
+                    onChanged: (value) => app.updateSettings(
+                      app.settings.copyWith(
+                        backgroundMonitoringEnabled: value,
                       ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SectionHeader('Emergency contact'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'The SOS button on the home screen opens a pre-filled '
+                      'text message to this person.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameController,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact name',
+                        hintText: 'e.g. Alex',
+                        prefixIcon: Icon(Icons.person_outline_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _phoneController,
+                      keyboardType: TextInputType.phone,
+                      decoration: InputDecoration(
+                        labelText: 'Phone number',
+                        hintText: 'e.g. +1 555 010 1234',
+                        prefixIcon: const Icon(Icons.phone_outlined),
+                        errorText: _contactError,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.tonalIcon(
+                        onPressed: _saveContact,
+                        icon: const Icon(Icons.save_outlined),
+                        label: const Text('Save emergency contact'),
+                      ),
+                    ),
                   ],
-                  selected: {s.sensitivity},
-                  onSelectionChanged: (selection) => _update(
-                    (current) =>
-                        current.copyWith(sensitivity: selection.first),
-                  ),
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SectionCard(
-            title: 'Appearance',
-            icon: Icons.palette_outlined,
-            children: [
-              _LabeledControl(
-                label: 'Theme',
-                description: 'Light, dark, or follow your device setting.',
-                child: SegmentedButton<AppThemeMode>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    minimumSize: WidgetStatePropertyAll(Size(0, 52)),
-                  ),
-                  segments: [
-                    for (final mode in AppThemeMode.values)
-                      ButtonSegment<AppThemeMode>(
-                        value: mode,
-                        label: Text(mode.label),
+            ),
+            const SectionHeader('Appearance'),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      'Theme',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<ThemeMode>(
+                        showSelectedIcon: false,
+                        segments: const <ButtonSegment<ThemeMode>>[
+                          ButtonSegment<ThemeMode>(
+                            value: ThemeMode.light,
+                            icon: Icon(Icons.light_mode_outlined),
+                            label: Text('Light'),
+                          ),
+                          ButtonSegment<ThemeMode>(
+                            value: ThemeMode.dark,
+                            icon: Icon(Icons.dark_mode_outlined),
+                            label: Text('Dark'),
+                          ),
+                          ButtonSegment<ThemeMode>(
+                            value: ThemeMode.system,
+                            icon: Icon(Icons.brightness_auto_outlined),
+                            label: Text('System'),
+                          ),
+                        ],
+                        selected: <ThemeMode>{settings.themeMode},
+                        onSelectionChanged: (selection) => app.updateSettings(
+                          app.settings.copyWith(themeMode: selection.first),
+                        ),
+                      ),
+                    ),
                   ],
-                  selected: {s.themeMode},
-                  onSelectionChanged: (selection) => _update(
-                    (current) => current.copyWith(themeMode: selection.first),
+                ),
+              ),
+            ),
+            if (theme.platform == TargetPlatform.android) ...<Widget>[
+              const SectionHeader('Monitoring reliability'),
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.battery_saver_outlined),
+                  title: const Text('Battery optimisation'),
+                  subtitle: Text(
+                    _ignoringBatteryOptimizations == true
+                        ? 'Already allowed to run in the background.'
+                        : 'Allow SafeAlert to keep monitoring when the screen is locked. Some phones stop background apps otherwise.',
                   ),
+                  trailing: _ignoringBatteryOptimizations == true
+                      ? const Icon(Icons.check_circle_outline_rounded)
+                      : TextButton(
+                          onPressed: () => app
+                              .requestIgnoreBatteryOptimizations()
+                              .then((_) => _loadBatteryState()),
+                          child: const Text('Open'),
+                        ),
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 14),
-          SectionCard(
-            title: 'Emergency contact & SOS',
-            icon: Icons.contact_emergency_rounded,
-            subtitle:
-                'SOS opens your default SMS app with a pre-filled message. '
-                'Nothing is sent automatically and no SMS permission is needed.',
-            children: [
-              TextField(
-                key: const Key('contactNameField'),
-                controller: _nameController,
-                textInputAction: TextInputAction.next,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Contact name (optional)',
-                  hintText: 'e.g. Amma, Alex, Neighbour',
-                  prefixIcon: Icon(Icons.person_outline_rounded),
-                ),
-                onChanged: (value) => _update(
-                  (current) => current.copyWith(contactName: value),
-                ),
+            const SectionHeader('About'),
+            Card(
+              child: Column(
+                children: <Widget>[
+                  const ListTile(
+                    leading: Icon(Icons.info_outline_rounded),
+                    title: Text('Version'),
+                    trailing: Text(AppConstants.version),
+                  ),
+                  const Divider(),
+                  const ListTile(
+                    leading: Icon(Icons.graphic_eq_rounded),
+                    title: Text('Sound recognition'),
+                    subtitle: Text(
+                      'YAMNet (AudioSet), running fully on-device with LiteRT/TFLite.',
+                    ),
+                  ),
+                  const Divider(),
+                  const ListTile(
+                    leading: Icon(Icons.lock_outline_rounded),
+                    title: Text('Privacy'),
+                    subtitle: Text(
+                      'Microphone audio is processed in memory only. No recordings are saved and nothing is sent to a server.',
+                    ),
+                  ),
+                  const Divider(),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Icon(
+                          Icons.shield_outlined,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            AppConstants.disclaimer,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              TextField(
-                key: const Key('contactPhoneField'),
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: 'Emergency contact phone number',
-                  hintText: '+91 98765 43210',
-                  prefixIcon: const Icon(Icons.phone_outlined),
-                  helperText:
-                      'Include your country code. Digits, spaces, + and - are allowed.',
-                  errorText: s.contactPhone.trim().isNotEmpty &&
-                          !s.isPhoneValid
-                      ? 'Enter a valid phone number (3–15 digits).'
-                      : null,
-                ),
-                onChanged: (value) => _update(
-                  (current) => current.copyWith(contactPhone: value),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                key: const Key('sosMessageField'),
-                controller: _messageController,
-                minLines: 2,
-                maxLines: 4,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'SOS message',
-                  alignLabelWithHint: true,
-                  helperText:
-                      'Pre-filled in your SMS app when you tap SOS. Leave blank to use the default.',
-                ),
-                onChanged: (value) => _update(
-                  (current) => current.copyWith(sosMessage: value),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () {
-                    _messageController.text = AppSettings.defaultSosMessage;
-                    _update(
-                      (current) => current.copyWith(
-                        sosMessage: AppSettings.defaultSosMessage,
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.restart_alt_rounded),
-                  label: const Text('Reset message to default'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SectionCard(
-            title: 'About & safety',
-            icon: Icons.info_outline_rounded,
-            children: [
-              const DisclaimerBanner(),
-              const SizedBox(height: 12),
-              Text(
-                'Sound detection runs on-device with a bundled offline model '
-                '(YAMNet, TensorFlow Lite) and listens for fire alarms, '
-                'sirens, doorbells and baby cries. Microphone audio is '
-                'processed in memory only and is never recorded, saved or '
-                'uploaded. No login, no ads and no paid APIs are used.',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: scheme.onSurfaceVariant,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Test Mode simulates alerts for demonstration and is always '
-                'labelled TEST. Simulated alerts are never presented as real '
-                'sound detections.',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: scheme.onSurfaceVariant,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'SafeAlert Deaf • Version 1.0.0',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveContact() async {
+    final phone = _phoneController.text.trim();
+    if (phone.isNotEmpty &&
+        !RegExp(r'^[+]?[0-9 ()\-]{3,20}$').hasMatch(phone)) {
+      setState(() => _contactError = 'Enter a valid phone number.');
+      return;
+    }
+    setState(() => _contactError = null);
+    final app = AppScope.of(context);
+    await app.saveEmergencyContact(
+      name: _nameController.text,
+      phone: phone,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          phone.isEmpty
+              ? 'Emergency contact removed.'
+              : 'Emergency contact saved.',
+        ),
       ),
     );
   }
 }
 
-class _LabeledControl extends StatelessWidget {
-  const _LabeledControl({
-    required this.label,
-    required this.description,
-    required this.child,
-  });
+/// Slider bounds kept next to the settings model.
+class _ValueRow extends StatelessWidget {
+  const _ValueRow({required this.label, required this.value});
 
   final String label;
-  final String description;
-  final Widget child;
+  final String value;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
+    final theme = Theme.of(context);
+    return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          description,
-          style: TextStyle(
-            fontSize: 13,
-            color: scheme.onSurfaceVariant,
-            height: 1.35,
+      children: <Widget>[
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        const SizedBox(height: 10),
-        SizedBox(width: double.infinity, child: child),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
       ],
     );
   }

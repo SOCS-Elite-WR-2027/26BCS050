@@ -1,114 +1,178 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../state/app_controller.dart';
-import '../widgets/alert_card.dart';
+import '../core/app_scope.dart';
+import '../core/time_format.dart';
+import '../models/alert_event.dart';
+import '../widgets/empty_state.dart';
 
-/// History tab: locally stored live detections and test simulations.
+/// Saved detections with timestamps, categories and confidence scores.
 class HistoryScreen extends StatelessWidget {
-  const HistoryScreen({super.key, required this.controller});
+  const HistoryScreen({super.key, required this.onStartMonitoring});
 
-  final AppController controller;
+  final VoidCallback onStartMonitoring;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final history = app.history;
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Alert history'),
+        actions: <Widget>[
+          IconButton(
+            tooltip: 'Clear history',
+            onPressed: history.isEmpty ? null : () => _confirmClear(context),
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+        ],
+      ),
+      body: history.isEmpty
+          ? EmptyState(
+              icon: Icons.history_rounded,
+              title: 'No alerts yet',
+              message:
+                  'Detected sounds will appear here with their time and confidence. '
+                  'Test previews are never saved.',
+              action: FilledButton.icon(
+                onPressed: onStartMonitoring,
+                icon: const Icon(Icons.mic_rounded),
+                label: const Text('Start monitoring'),
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+              itemCount: history.length + 1,
+              separatorBuilder: (_, index) =>
+                  index == 0 ? const SizedBox.shrink() : const SizedBox(height: 10),
+              itemBuilder: (context, index) {
+                if (index == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${history.length} saved on this device - newest first',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return _HistoryTile(event: history[index - 1]);
+              },
+            ),
+    );
+  }
 
   Future<void> _confirmClear(BuildContext context) async {
+    final app = AppScope.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Clear all alerts?'),
+        title: const Text('Clear alert history?'),
         content: const Text(
-          'This removes every saved live detection and test simulation from '
-          'this device. This cannot be undone.',
+          'This permanently removes every saved detection from this device.',
         ),
-        actions: [
+        actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
             child: const Text('Cancel'),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Clear all'),
+            child: const Text('Clear'),
           ),
         ],
       ),
     );
-    if (confirmed == true) {
-      await controller.clearHistory();
-    }
+    if (confirmed != true) return;
+    await app.clearHistory();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Alert history cleared.')));
   }
+}
+
+class _HistoryTile extends StatelessWidget {
+  const _HistoryTile({required this.event});
+
+  final AlertEvent event;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final history = controller.history;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Alert history'),
-        actions: [
-          IconButton(
-            tooltip: 'Clear all history',
-            onPressed:
-                history.isEmpty ? null : () => _confirmClear(context),
-            icon: const Icon(Icons.delete_sweep_rounded),
-            iconSize: 28,
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final category = event.category;
+    final color = category?.color ?? scheme.primary;
+    final icon = category?.icon ?? Icons.notifications_active_outlined;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color, size: 26),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  event.categoryName,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  TimeFormat.dateTime(event.timestamp),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '${event.confidencePercent}%',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
-      body: history.isEmpty
-          ? Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(32),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.history_toggle_off_rounded,
-                      size: 84,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'No alerts yet',
-                      style: Theme.of(context).textTheme.titleLarge,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Live detections and clearly labelled Test Mode '
-                      'simulations will appear here. History is stored only '
-                      'on this device.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: scheme.onSurfaceVariant,
-                        height: 1.4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-              itemCount: history.length + 1,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Text(
-                    '${history.length} saved alert${history.length == 1 ? '' : 's'} • Stored only on this device',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  );
-                }
-                final record = history[index - 1];
-                return AlertCard(
-                  record: record,
-                  onDelete: () => controller.deleteAlert(record.id),
-                );
-              },
-            ),
     );
   }
 }
