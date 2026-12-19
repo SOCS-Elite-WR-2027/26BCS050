@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
-import 'state/app_controller.dart';
+import 'services/storage_service.dart';
+import 'state/app_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final controller = AppController();
-  await controller.initialize();
-  runApp(SafeAlertApp(controller: controller));
+  final storage = await StorageService.create();
+  final appState = await AppState.production(storage);
+  await appState.initialize();
+  runApp(SafeAlertApp(appState: appState));
 }
